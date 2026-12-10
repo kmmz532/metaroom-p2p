@@ -9,6 +9,7 @@
 | `room-code.js` | 招待コードの作成と確認、招待リンクの作成と読み取り |
 | `chunk-transfer.js` | 大きなデータの分割送信（`sendChunks`）と受信（`createChunkReceiver`）。受信確認を待ちながら送るため、ほかの通信を妨げない |
 | `state-sync.js` | 共有状態の同期。ホストが正となり、参加者の変更はホストが確認してから反映する |
+| `screen-share.js` | 画面共有（`createScreenShare`）。自分の画面を参加者全員へ送り、ほかの参加者の画面を受け取る |
 | `shared-locks.js` | ホストが管理するロック（家具を同時に動かさないようにするなど） |
 
 ```js
