@@ -139,10 +139,11 @@ export function createStarSession({
     roomCode = null;
     const old = peer;
     peer = null;
-    emit('leave');
     for (const c of links.values()) c.close();
     links.clear();
     old?.destroy();
+    // 接続を閉じた後に知らせる（閉じたときの通知で表示が上書きされないように）
+    emit('leave');
     status('idle');
   }
 
