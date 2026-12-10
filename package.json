@@ -20,5 +20,6 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10"
-  }
+  },
+  "license": "MIT"
 }
