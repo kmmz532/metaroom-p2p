@@ -1,0 +1,24 @@
+{
+  "name": "@metaroom/p2p",
+  "version": "0.1.0",
+  "description": "参加者どうしで状態を共有するための部品（共有状態の同期・ロック）",
+  "type": "module",
+  "exports": {
+    "./*": "./src/*"
+  },
+  "files": [
+    "src"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kmmz532/metaroom-p2p.git"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "lint": "biome lint .",
+    "format": "biome format --write ."
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.10"
+  }
+}
