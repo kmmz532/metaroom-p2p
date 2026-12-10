@@ -2,8 +2,9 @@ import { createLinks, reconnectDelay } from './links.js';
 import { createRoomCode } from './room-code.js';
 
 // PeerJS を使う通信方式。ほかの方式（自前のサーバーなど）も、同じ形の Peer を返せば差し替えられる。
-// Peer は on(open|connection|call|disconnected|error)、connect、reconnect、destroy、id、open、destroyed、disconnected を持つ
-export function peerJsTransport({ load = () => import('peerjs'), options } = {}) {
+// Peer は on(open|connection|call|disconnected|error)、connect、reconnect、destroy、id、open、destroyed、disconnected を持つ。
+// load は PeerJS を読み込む関数（例: () => import('peerjs')）。このパッケージは PeerJS に依存しない
+export function peerJsTransport({ load, options }) {
   return {
     async createPeer(id) {
       const { Peer } = await load();
@@ -16,7 +17,7 @@ export function peerJsTransport({ load = () => import('peerjs'), options } = {})
 // events: status(kind, detail)、open(conn)、message(conn, msg)、close(conn)、members(ids)、call(call, peer)、leave()
 // status の kind: preparing、hosting、joining、connected、reconnecting、rejoin、need-code、error、load-failed、protocol、idle
 export function createStarSession({
-  transport = peerJsTransport(),
+  transport,
   protocol,
   idPrefix = 'metaroom-',
   maxGuests = 7,

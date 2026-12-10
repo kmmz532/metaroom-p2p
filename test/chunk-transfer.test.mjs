@@ -1,0 +1,67 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { acknowledge, createChunkReceiver, sendChunks } from '../src/chunk-transfer.js';
+
+test('chunks sent with acknowledgements arrive intact', async () => {
+  const data = Uint8Array.from({ length: 100 }, (_, i) => i);
+  const receiver = createChunkReceiver({ chunkSize: 8 });
+  const job = { acked: 0 };
+  let received = null;
+  const connection = { bufferSize: 0 };
+  const send = (_c, m) => {
+    queueMicrotask(() => {
+      if (m.type === 'x-begin') receiver.begin('k', m.size);
+      if (m.type === 'x-chunk') {
+        const r = receiver.chunk('k', m.offset, m.bytes);
+        if (r?.ack) acknowledge(job, r.transfer.offset, 100);
+        if (r?.done) received = r.transfer.bytes;
+      }
+    });
+    return true;
+  };
+  const ok = await sendChunks({ connection, send, prefix: 'x', base: {}, bytes: data, job, active: () => true, chunkSize: 8, windowChunks: 16 });
+  assert.equal(ok, true);
+  assert.deepEqual([...received], [...data]);
+});
+
+test('out of order or oversized chunks are rejected, and totals are capped', () => {
+  const r = createChunkReceiver({ chunkSize: 4, maxTotal: 10 });
+  assert.equal(r.begin('a', 8), 'ok');
+  assert.equal(r.begin('a', 8), 'duplicate');
+  assert.equal(r.begin('b', 8), 'full');
+  assert.equal(r.chunk('a', 4, new ArrayBuffer(4)), null);
+  assert.equal(r.chunk('a', 0, new ArrayBuffer(3)), null);
+  assert.equal(r.chunk('a', 0, new Uint8Array(4)).done, false);
+  r.clear(() => true);
+  assert.equal(r.has('a'), false);
+});
+
+test('acknowledge ignores values outside the range', () => {
+  const job = { acked: 10 };
+  acknowledge(job, 5, 100);
+  acknowledge(job, 200, 100);
+  acknowledge(job, 1.5, 100);
+  assert.equal(job.acked, 10);
+  acknowledge(job, 50, 100);
+  assert.equal(job.acked, 50);
+});
+
+test('the default window never waits for an acknowledgement that will not come', async () => {
+  const data = new Uint8Array(40);
+  const receiver = createChunkReceiver({ chunkSize: 2 });
+  const job = { acked: 0 };
+  let done = false;
+  const send = (_c, m) => {
+    queueMicrotask(() => {
+      if (m.type === 'x-begin') receiver.begin('k', m.size);
+      if (m.type === 'x-chunk') {
+        const r = receiver.chunk('k', m.offset, m.bytes);
+        if (r?.ack) acknowledge(job, r.transfer.offset, 40);
+        done ||= Boolean(r?.done);
+      }
+    });
+    return true;
+  };
+  assert.equal(await sendChunks({ connection: { bufferSize: 0 }, send, prefix: 'x', base: {}, bytes: data, job, active: () => true, chunkSize: 2, timeout: 1000 }), true);
+  assert.equal(done, true);
+});
