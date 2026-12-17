@@ -39,6 +39,8 @@ export function createStarSession({
   let reconnectTimer = null;
   let reconnectAttempt = 0;
   let roomCode = null;
+  // ルームでの自分の ID。シグナリングが切れている間も、つながっている相手との通信に使う
+  let selfId = null;
 
   const status = (kind, detail) => emit('status', kind, detail);
 
@@ -47,13 +49,17 @@ export function createStarSession({
   }
 
   function scheduleReconnect() {
-    if (host || !peer || !joinId || reconnectTimer) return;
+    if (!peer || (!host && !joinId) || reconnectTimer) return;
     const p = peer;
-    status('reconnecting');
+    // シグナリングだけが切れたときは、つながっている相手との通信を続けたまま戻す
+    if (!host && !linkSet.anyOpen()) status('reconnecting');
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
-      if (peer !== p || host) return;
-      if (p.destroyed) return status('rejoin');
+      if (peer !== p) return;
+      if (p.destroyed) {
+        leave();
+        return status('rejoin');
+      }
       if (p.disconnected) {
         try {
           p.reconnect();
@@ -61,7 +67,7 @@ export function createStarSession({
         return scheduleReconnect();
       }
       if (!p.open) return scheduleReconnect();
-      if (!links.size) {
+      if (!host && !links.size) {
         try {
           attach(connectToHost(p));
         } catch {
@@ -72,13 +78,15 @@ export function createStarSession({
   }
 
   function publishMembers() {
-    if (!peer?.open) return;
-    const ids = [peer.id, ...linkSet.openIds()];
+    if (!selfId) return;
+    const ids = [selfId, ...linkSet.openIds()];
     emit('members', ids);
     linkSet.broadcast({ type: 'members', ids });
   }
 
   function attach(c) {
+    // 同じ参加者がつなぎ直してきたときは、切れたことにまだ気づいていない古い接続と入れ替える
+    if (host) links.get(c.peer)?.close();
     if (links.size >= (host ? maxGuests : 1) || links.has(c.peer)) {
       c.close();
       return;
@@ -90,9 +98,13 @@ export function createStarSession({
     c.on('open', () => {
       if (links.get(c.peer) !== c) return c.close();
       clearTimeout(timer);
-      clearTimeout(reconnectTimer);
-      reconnectTimer = null;
-      reconnectAttempt = 0;
+      if (!host) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+        reconnectAttempt = 0;
+        // シグナリングが切れたままなら、戻す処理を続ける
+        if (peer?.disconnected) scheduleReconnect();
+      }
       status('connected', { links: links.size });
       if (host) publishMembers();
       emit('open', c);
@@ -138,6 +150,7 @@ export function createStarSession({
     reconnectAttempt = 0;
     joinId = null;
     roomCode = null;
+    selfId = null;
     const old = peer;
     peer = null;
     for (const c of links.values()) c.close();
@@ -176,10 +189,17 @@ export function createStarSession({
       p.on('open', () => {
         if (peer !== p) return;
         starting = false;
+        selfId = p.id;
+        if (host || linkSet.anyOpen()) {
+          clearTimeout(reconnectTimer);
+          reconnectTimer = null;
+          reconnectAttempt = 0;
+        }
         if (host) {
+          const reopened = roomCode === code;
           roomCode = code;
-          status('hosting', { code });
-        } else {
+          if (!reopened || !linkSet.anyOpen()) status('hosting', { code });
+        } else if (!links.size) {
           status('joining');
           attach(connectToHost(p));
         }
@@ -199,11 +219,8 @@ export function createStarSession({
       });
       p.on('disconnected', () => {
         if (peer !== p) return;
-        if (host) {
-          try {
-            p.reconnect();
-          } catch {}
-        } else scheduleReconnect();
+        // 開く前に閉じたルームは、error で片付ける
+        if (!host || roomCode) scheduleReconnect();
       });
       p.on('error', (e) => {
         if (peer !== p) return;
@@ -213,6 +230,8 @@ export function createStarSession({
           void createPeer();
           return;
         }
+        // 開いた後のエラーはシグナリングの切断か相手ごとの失敗で、ルームは続けられる
+        if (host && roomCode && !p.destroyed) return;
         if (!host && !p.destroyed) {
           for (const c of links.values()) if (!c.open) c.close();
           scheduleReconnect();
@@ -239,7 +258,7 @@ export function createStarSession({
       return peer;
     },
     get selfId() {
-      return peer?.open ? peer.id : null;
+      return selfId;
     },
     get isHost() {
       return host;

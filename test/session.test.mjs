@@ -100,3 +100,98 @@ test('joining without a code asks for one', async () => {
   await s.start(false, null);
   assert.equal(statuses.at(-1), 'need-code');
 });
+
+// PeerJS と同じく、サーバーとの接続が切れると error の後に disconnected を出し、id を空にする
+function dropSignal(p) {
+  const id = p.id;
+  p.fire('error', { type: 'network' });
+  p.open = false;
+  p.disconnected = true;
+  p.id = null;
+  p.reconnects = 0;
+  p.reconnect = () => {
+    p.reconnects++;
+    p.disconnected = false;
+    if (p.reconnects < 2) {
+      p.fire('error', { type: 'network' });
+      p.disconnected = true;
+      p.fire('disconnected');
+      return;
+    }
+    p.id = id;
+    p.open = true;
+    p.fire('open');
+  };
+  p.fire('disconnected');
+}
+
+test('losing the signaling server keeps the room and retries until it is back', async () => {
+  const transport = memoryTransport();
+  const log = { host: [], guest: [] };
+  const make = (who) =>
+    createStarSession({
+      transport,
+      protocol: 1,
+      idPrefix: 'room-',
+      events: { status: (k) => log[who].push(k), message: (c, m) => log[who].push('msg:' + m.type) }
+    });
+  const host = make('host');
+  await host.start(true);
+  await tick();
+  const guest = make('guest');
+  await guest.start(false, host.roomCode);
+  await tick();
+  const id = host.selfId;
+  const guestId = guest.selfId;
+  log.host.length = log.guest.length = 0;
+  dropSignal(host.peer);
+  dropSignal(guest.peer);
+  assert.equal(host.selfId, id);
+  assert.equal(guest.selfId, guestId);
+  host.broadcast({ type: 'a' });
+  guest.broadcast({ type: 'b' });
+  await new Promise((r) => setTimeout(r, 3600));
+  assert.equal(host.peer.open, true);
+  assert.equal(guest.peer.open, true);
+  assert.equal(host.openIds().length, 1);
+  assert.deepEqual(log, { host: ['msg:b'], guest: ['msg:a'] });
+  host.leave();
+  guest.leave();
+  assert.equal(host.selfId, null);
+});
+
+test('a returning guest replaces the link the host still believes is open', async () => {
+  const transport = memoryTransport();
+  const host = createStarSession({ transport, protocol: 1, idPrefix: 'room-' });
+  await host.start(true);
+  await tick();
+  const p = await transport.createPeer('same');
+  p.connect(host.selfId, { metadata: { protocol: 1 } });
+  await tick();
+  const old = host.links.get('same');
+  p.connect(host.selfId, { metadata: { protocol: 1 } });
+  await tick();
+  assert.equal(old.closed, true);
+  assert.deepEqual(host.openIds(), ['same']);
+  host.leave();
+});
+
+test('a guest that could not reach the server can try again', async () => {
+  const transport = memoryTransport();
+  const statuses = [];
+  const create = transport.createPeer;
+  transport.createPeer = async () => {
+    const p = await create();
+    p.fire = () => {};
+    setTimeout(() => {
+      p.h.error.forEach((fn) => fn({ type: 'network' }));
+      p.destroy();
+    });
+    return p;
+  };
+  const guest = createStarSession({ transport, protocol: 1, events: { status: (k) => statuses.push(k) } });
+  await guest.start(false, 'CODE');
+  await new Promise((r) => setTimeout(r, 1300));
+  assert.equal(statuses.at(-1), 'rejoin');
+  assert.equal(guest.isActive, false);
+});
