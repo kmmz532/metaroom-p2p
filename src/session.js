@@ -98,6 +98,12 @@ export function createStarSession({
     c.on('open', () => {
       if (links.get(c.peer) !== c) return c.close();
       clearTimeout(timer);
+      // 相手が閉じる通知を送れずに消えたとき（異常終了・電源断・回線断）、connectionState は failed になるが
+      // iceConnectionState は disconnected に留まることがあり、PeerJS は接続を閉じない
+      const pc = c.peerConnection;
+      pc?.addEventListener('connectionstatechange', () => {
+        if (pc.connectionState === 'failed') c.close();
+      });
       if (!host) {
         clearTimeout(reconnectTimer);
         reconnectTimer = null;

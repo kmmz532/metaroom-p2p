@@ -24,6 +24,7 @@ function memoryTransport() {
       p.connect = (to, { metadata }) => {
         const a = emitter({ peer: to, open: false, metadata, sent: [] });
         const b = emitter({ peer: id, open: false, metadata, sent: [] });
+        for (const c of [a, b]) c.peerConnection = Object.assign(new EventTarget(), { connectionState: 'connected' });
         a.send = (m) => queueMicrotask(() => b.fire('data', m));
         b.send = (m) => queueMicrotask(() => a.fire('data', m));
         a.close = () => { if (a.closed) return; a.closed = b.closed = true; a.open = b.open = false; a.fire('close'); b.fire('close'); };
@@ -173,6 +174,32 @@ test('a returning guest replaces the link the host still believes is open', asyn
   await tick();
   assert.equal(old.closed, true);
   assert.deepEqual(host.openIds(), ['same']);
+  host.leave();
+});
+
+test('a peer that vanishes without closing is dropped once the connection has failed', async () => {
+  const transport = memoryTransport();
+  const closed = [];
+  const make = (who) =>
+    createStarSession({ transport, protocol: 1, idPrefix: 'room-', events: { close: () => closed.push(who) } });
+  const change = (session, state) => {
+    const pc = [...session.links.values()][0].peerConnection;
+    pc.connectionState = state;
+    pc.dispatchEvent(new Event('connectionstatechange'));
+  };
+  const host = make('host');
+  await host.start(true);
+  await tick();
+  const guest = make('guest');
+  await guest.start(false, host.roomCode);
+  await tick();
+  // 一時的な途切れは、戻ることがあるため閉じない
+  change(guest, 'disconnected');
+  assert.equal(guest.anyOpen(), true);
+  change(guest, 'failed');
+  assert.equal(guest.anyOpen(), false);
+  assert.ok(closed.includes('guest'));
+  guest.leave();
   host.leave();
 });
 
