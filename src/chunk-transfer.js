@@ -30,6 +30,12 @@ export async function sendChunks({
   timeout = 30000,
   onProgress
 }) {
+  // 空のデータは受信側で完了にならない（chunk が1つも来ない）ため、開始前に失敗させる。
+  // chunkSize などが 0 以下だと送信ループが進まない
+  if (!(bytes instanceof Uint8Array) || bytes.length === 0) throw RangeError('送るデータが空です');
+  if (!Number.isSafeInteger(chunkSize) || chunkSize <= 0) throw RangeError('chunkSize が不正です');
+  if (!Number.isSafeInteger(windowChunks) || windowChunks <= 0) throw RangeError('windowChunks が不正です');
+  if (!Number.isFinite(timeout) || timeout <= 0) throw RangeError('timeout が不正です');
   if (!active()) return false;
   if (!send(connection, { ...base, ...begin, type: prefix + '-begin', size: bytes.length }))
     throw Error('転送開始失敗');
@@ -63,6 +69,10 @@ export async function sendChunks({
 
 // 受信中のデータ。key は送信者とデータの組（例: <ID>:<ハッシュ>）
 export function createChunkReceiver({ chunkSize = CHUNK_SIZE, maxTotal = Infinity, timeout = 60000, onTimeout } = {}) {
+  if (!Number.isSafeInteger(chunkSize) || chunkSize <= 0) throw RangeError('chunkSize が不正です');
+  if (!(maxTotal === Infinity || (Number.isSafeInteger(maxTotal) && maxTotal >= 0)))
+    throw RangeError('maxTotal が不正です');
+  if (!Number.isFinite(timeout) || timeout <= 0) throw RangeError('timeout が不正です');
   const transfers = new Map();
   const refresh = (key, t) => {
     clearTimeout(t.timer);
@@ -71,12 +81,16 @@ export function createChunkReceiver({ chunkSize = CHUNK_SIZE, maxTotal = Infinit
       transfers.delete(key);
       onTimeout?.(t);
     }, timeout);
+    t.timer.unref?.(); // Node では受信待ちだけでプロセスを生かし続けない（ブラウザでは何もしない）
   };
   const total = () => [...transfers.values()].reduce((n, t) => n + t.bytes.length, 0);
   return {
     has: (key) => transfers.has(key),
-    // 受信を始める。'ok'、'duplicate'（受信中）、'full'（同時に受け取れる量を超える）のいずれかを返す
+    // 受信を始める。'ok'、'duplicate'（受信中）、'full'（同時に受け取れる量を超える）、
+    // 'invalid'（size が正の整数でない）のいずれかを返す。size は相手から届く値なので、
+    // NaN や負数をそのまま受けると上限確認をすり抜けて受信中のまま残る
     begin(key, size, meta = {}) {
+      if (!Number.isSafeInteger(size) || size <= 0) return 'invalid';
       if (transfers.has(key)) return 'duplicate';
       if (total() + size > maxTotal) return 'full';
       const t = { ...meta, bytes: new Uint8Array(size), offset: 0 };
