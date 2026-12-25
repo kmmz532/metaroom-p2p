@@ -217,8 +217,55 @@ test('a guest that could not reach the server can try again', async () => {
     return p;
   };
   const guest = createStarSession({ transport, protocol: 1, events: { status: (k) => statuses.push(k) } });
-  await guest.start(false, 'CODE');
+  await guest.start(false, 'ABCD2345');
   await new Promise((r) => setTimeout(r, 1300));
   assert.equal(statuses.at(-1), 'rejoin');
   assert.equal(guest.isActive, false);
+});
+
+test('a guest can join with a lowercase code, and a malformed code asks for one', async () => {
+  const transport = memoryTransport();
+  const host = createStarSession({ transport, protocol: 1, idPrefix: 'room-' });
+  await host.start(true);
+  await tick();
+  const guest = createStarSession({ transport, protocol: 1, idPrefix: 'room-' });
+  await guest.start(false, ' ' + host.roomCode.toLowerCase() + ' ');
+  await tick();
+  assert.equal(host.openIds().length, 1);
+  guest.leave();
+  host.leave();
+
+  const statuses = [];
+  const bad = createStarSession({ transport, protocol: 1, events: { status: (k) => statuses.push(k) } });
+  await bad.start(false, 'ABCDEFGI'); // I はコードに使わない文字
+  assert.equal(statuses.at(-1), 'need-code');
+  assert.equal(bad.isActive, false);
+});
+
+test('undecodable data is dropped instead of breaking the receiver', async () => {
+  const transport = memoryTransport();
+  const received = [];
+  const host = createStarSession({
+    transport,
+    protocol: 1,
+    idPrefix: 'room-',
+    decode: (m) => {
+      const text = new TextDecoder().decode(m);
+      if (text === 'broken') throw Error('broken');
+      return JSON.parse(text);
+    },
+    events: { message: (c, m) => received.push(m.type) }
+  });
+  await host.start(true);
+  await tick();
+  const guest = createStarSession({ transport, protocol: 1, idPrefix: 'room-' });
+  await guest.start(false, host.roomCode);
+  await tick();
+  const link = [...guest.links.values()][0];
+  link.send(new TextEncoder().encode('broken').buffer);
+  link.send(new TextEncoder().encode(JSON.stringify({ type: 'chat' })).buffer);
+  await tick();
+  assert.deepEqual(received, ['chat']);
+  guest.leave();
+  host.leave();
 });
