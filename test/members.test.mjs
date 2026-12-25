@@ -21,3 +21,18 @@ test('the list is capped', () => {
   list.update(['a', 'b', 'c'], 'me');
   assert.equal(list.size, 2);
 });
+
+test('duplicates do not consume the cap, and empty ids are ignored', () => {
+  const list = createMemberList({ max: 2 });
+  list.update(['a', 'a', 'a', '', 'b', 'c'], 'me');
+  assert.deepEqual([...list], ['a', 'b']);
+});
+
+test('onChange receives a copy the caller cannot mutate the list through', () => {
+  let received = null;
+  const list = createMemberList({ onChange: (members) => (received = members) });
+  list.update(['a'], 'me');
+  received.add('intruder');
+  received.delete('a');
+  assert.deepEqual([...list], ['a']);
+});

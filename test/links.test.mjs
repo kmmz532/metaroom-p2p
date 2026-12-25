@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createLinks, createSequenceFilter, reconnectDelay } from '../src/links.js';
-import { createRoomCode, normalizeRoomCode, parseInviteHash } from '../src/room-code.js';
+import { createRoomCode, inviteUrl, normalizeRoomCode, parseInviteHash } from '../src/room-code.js';
 
 test('room codes use the unambiguous alphabet', () => {
   const code = createRoomCode(() => Uint8Array.from([0, 1, 8, 14, 31, 32, 63, 255]));
@@ -36,4 +36,35 @@ test('broadcast skips the sender and congested links for droppable messages', ()
   l.broadcast({ type: 'chat' });
   assert.deepEqual(sent.map(([p, m]) => p + m.type), ['astate', 'achat', 'bchat', 'cchat']);
   assert.deepEqual(l.openIds(), ['a', 'b', 'c']);
+});
+
+test('invite links round-trip, and hand-typed codes are forgiven', () => {
+  const url = inviteUrl({ origin: 'https://example.com', pathname: '/room' }, 'abjq-9a99');
+  assert.equal(url, 'https://example.com/room#join=ABJQ9A99');
+  assert.equal(parseInviteHash(new URL(url).hash), 'ABJQ9A99');
+  assert.equal(parseInviteHash('#join=abjq9a99'), 'ABJQ9A99');
+  assert.equal(parseInviteHash('#foo=1&join=ABJQ9A99'), 'ABJQ9A99');
+  assert.equal(parseInviteHash('#join=ABCDEFGI'), null); // I は使わない文字
+  assert.equal(normalizeRoomCode(' abjq 9a99 '), 'ABJQ9A99');
+  assert.throws(() => inviteUrl({ origin: 'https://example.com', pathname: '/room' }, 'nope'), RangeError);
+});
+
+test('reconnect delay survives malformed attempts', () => {
+  assert.equal(reconnectDelay(NaN), 1000);
+  assert.equal(reconnectDelay(-3), 1000);
+  assert.equal(reconnectDelay(1.9), 2000);
+  assert.equal(reconnectDelay(Infinity), 1000);
+});
+
+test('broadcast reports encode failures instead of throwing', () => {
+  const errors = [];
+  const l = createLinks({
+    encode: () => {
+      throw Error('cannot encode');
+    },
+    onError: (e) => errors.push(e.message)
+  });
+  l.links.set('a', { peer: 'a', open: true, bufferSize: 0, send() {} });
+  l.broadcast({ type: 'chat' });
+  assert.deepEqual(errors, ['cannot encode']);
 });

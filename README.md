@@ -30,6 +30,109 @@ await session.start(true); // ルームを作成する。参加する場合は s
 
 `events.status` には、`preparing`・`hosting`・`joining`・`connected`・`reconnecting`・`rejoin`・`need-code`・`error`・`load-failed`・`protocol`・`idle` のいずれかを渡す。画面に表示する文言は利用する側で用意する。
 
+## 使い方
+
+### 招待コードと参加者一覧
+
+```js
+import { inviteUrl, normalizeRoomCode, parseInviteHash } from '@metaroom/p2p/room-code.js';
+import { createMemberList } from '@metaroom/p2p/members.js';
+
+const url = inviteUrl(location, session.roomCode); // https://…/room#join=ABJQ9A99
+const code = parseInviteHash(location.hash) ?? normalizeRoomCode(input.value); // 手入力は小文字・空白・ハイフン可
+
+const members = createMemberList({
+  onJoin: (id) => console.log(id, 'が参加'),
+  onLeave: (id) => console.log(id, 'が退出')
+});
+// session の events.members で受けた一覧を渡す。最初の一覧では入室を知らせない
+members.update(ids, session.selfId);
+```
+
+### 共有状態とロック
+
+どちらもホストが正となり、参加者の変更はホストが確認してから全員に反映する。
+`broadcast` は全員への送信（参加者側ではホストへの送信になる）、`send` は相手1人への送信。
+
+```js
+import { StateSync } from '@metaroom/p2p/state-sync.js';
+import { SharedLocks } from '@metaroom/p2p/shared-locks.js';
+
+const sync = new StateSync({
+  broadcast: (m) => session.broadcast(m),
+  send: (connection, m) => session.send(connection, m),
+  isHost: () => session.isHost,
+  isConnected: () => session.anyOpen()
+});
+sync.register('door-open', {
+  read: () => door.open,
+  apply: (value) => { door.open = value; },
+  validate: (value) => typeof value === 'boolean'
+  // オブジェクトの値は equal も渡す（既定は Object.is のため、毎回新しいオブジェクトだと毎回変更扱いになる）
+});
+
+const locks = new SharedLocks({
+  broadcast: (m) => session.broadcast(m),
+  sendHost: (m) => session.broadcast(m), // 参加者の接続先はホストだけ
+  isHost: () => session.isHost,
+  self: () => session.selfId
+});
+if (await locks.acquire('room.8.pc')) { /* 家具を動かす */ locks.release('room.8.pc'); }
+```
+
+接続まわりでは次を呼ぶ。メッセージの振り分けは、どちらも処理したら `true` を返す。
+
+- 参加者が接続したとき（ホスト側）: `sync.initial(connection)` と `locks.initial(connection)`
+- メッセージを受けたとき: `sync.receive(message, connection.peer, connection)` と `locks.receive(connection, message)`
+- 定期的に: `sync.tick()`（変更の検出と送信）と `locks.tick()`（期限切れロックの解放）
+- 参加者が退出したとき（ホスト側）: `locks.drop(id)`
+- ルームを離れたとき: `sync.reset()` と `locks.reset()`
+
+ロックのキーは小文字・数字・`.`・`:`・`-` の80文字まで。取得したロックは30秒で期限切れになるため、長く使う間は `locks.renew(key)` を呼ぶ。なお `locks.receive` と `locks.initial` は接続の `send` を直接使うため、`encode` でメッセージを変換している場合はその変換を通らない点に注意する。
+
+### 大きなデータの分割送信
+
+受信確認のメッセージの形は利用する側で決め、届いたら `acknowledge` に渡す。
+
+```js
+import { acknowledge, createChunkReceiver, sendChunks } from '@metaroom/p2p/chunk-transfer.js';
+
+const receiver = createChunkReceiver({ maxTotal: 8 * 1024 * 1024 });
+// 受信側: begin で 'ok' のときだけ受け取る。chunk の ack が true なら受信確認を返す
+const result = receiver.begin(key, message.size, { from: connection.peer });
+const part = receiver.chunk(key, message.offset, message.bytes);
+if (part?.ack) session.send(connection, { type: 'avatar-chunk-ack', offset: part.transfer.offset });
+if (part?.done) useAvatar(part.transfer.bytes);
+receiver.clear((transfer) => transfer.from === connection.peer); // 退出した相手の受信中データを捨てる
+
+// 送信側: job.acked は受信確認のメッセージで更新する
+const job = { acked: 0 };
+// message.type === 'avatar-chunk-ack' のとき: acknowledge(job, message.offset, bytes.length)
+await sendChunks({
+  connection, send: (c, m) => session.send(c, m), prefix: 'avatar', base: {}, bytes, job,
+  active: () => session.anyOpen(), onProgress: (ratio) => console.log(ratio)
+});
+```
+
+### 画面共有
+
+```js
+import { createScreenShare } from '@metaroom/p2p/screen-share.js';
+
+const screen = createScreenShare({
+  peer: () => session.peer,
+  isMember: (id) => members.has(id),
+  onStream: (stream, id) => showScreen(stream, id) // 終わると stream は null
+});
+// session の events.call で: screen.receive(call, peer)
+// 共有を始めるとき: screen.share(await navigator.mediaDevices.getDisplayMedia(), [...members]);
+// 共有中に参加者が増えたとき: screen.call(id)、退出したとき: screen.close(id)
+// 共有をやめるとき: screen.share(null)、ルームを離れたとき: screen.closeAll()
+```
+
+`session` の `events` は `status` のほかに `open(connection)`・`message(connection, message)`・`close(connection)`・`members(ids)`・`call(call, peer)`・`leave()` を受け取る。送信は `session.send(connection, message)` と `session.broadcast(message, exceptId)`、状態は `session.peer`・`session.selfId`・`session.isHost`・`session.roomCode`・`session.openIds()` で読める。
+
+
 ## 開発
 ```sh
 npm install
