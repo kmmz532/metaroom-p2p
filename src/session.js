@@ -1,5 +1,5 @@
 import { createLinks, reconnectDelay } from './links.js';
-import { createRoomCode } from './room-code.js';
+import { createRoomCode, normalizeRoomCode } from './room-code.js';
 
 // PeerJS を使う通信方式。ほかの方式（自前のサーバーなど）も、同じ形の Peer を返せば差し替えられる。
 // Peer は on(open|connection|call|disconnected|error)、connect、reconnect、destroy、id、open、destroyed、disconnected を持つ。
@@ -119,7 +119,13 @@ export function createStarSession({
       if (links.get(c.peer) !== c) return;
       let m = raw;
       if (ArrayBuffer.isView(m)) m = m.buffer.slice(m.byteOffset, m.byteOffset + m.byteLength);
-      if (m instanceof ArrayBuffer) m = decode(m);
+      if (m instanceof ArrayBuffer) {
+        try {
+          m = decode(m);
+        } catch {
+          return; // 壊れたデータは捨てる。受信処理全体を落とさない
+        }
+      }
       if (!m || typeof m !== 'object') return;
       if (m.type === 'protocol-error' && !host) {
         leave();
@@ -172,8 +178,11 @@ export function createStarSession({
     if (starting || peer) return;
     leave();
     host = asHost;
-    if (!host && !code) return status('need-code');
-    joinId = host ? null : idPrefix + code;
+    // 手入力のコードは小文字や前後の空白がありうる。ホストの ID は大文字のコードで作るため、
+    // そのままつなぐと見つからない。形が合わないコードも、接続を始める前に need-code で返す
+    const joinCode = host ? null : normalizeRoomCode(code);
+    if (!host && !joinCode) return status('need-code');
+    joinId = host ? null : idPrefix + joinCode;
     const current = ++generation;
     starting = true;
     status('preparing');
