@@ -32,3 +32,40 @@ test('incoming screens from members are answered and reported', () => {
   share.receive(other, peer);
   assert.equal(other.closed, true);
 });
+
+test('a delayed incoming call cancelled by close is never answered', async () => {
+  const peer = { open: true };
+  let member = false;
+  const share = createScreenShare({ peer: () => peer, isMember: () => member, onStream() {}, acceptDelay: 10 });
+  const c = fakeCall('a', { kind: 'screen' });
+  share.receive(c, peer); // 一覧が届く前なので待つ
+  share.close('a'); // 待っている間に退出した
+  member = true; // その後同名で戻ってきても、古い着信は受けない
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(c.answered, undefined);
+  assert.equal(c.closed, true);
+});
+
+test('close for someone never received does not report a stream ending', () => {
+  const log = [];
+  const share = createScreenShare({ peer: () => ({ open: true }), isMember: () => true, onStream: (s, id) => log.push([s, id]) });
+  share.close('nobody');
+  share.closeAll();
+  assert.deepEqual(log, []);
+});
+
+test('one failed outgoing call does not stop sharing to the rest', () => {
+  const calls = [];
+  const peer = {
+    open: true,
+    call: (id) => {
+      if (id === 'a') throw Error('gone');
+      const c = fakeCall(id);
+      calls.push(c);
+      return c;
+    }
+  };
+  const share = createScreenShare({ peer: () => peer, isMember: () => true, onStream() {} });
+  share.share({}, ['a', 'b']);
+  assert.deepEqual(calls.map((c) => c.peer), ['b']);
+});

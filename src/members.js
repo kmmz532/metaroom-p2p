@@ -4,11 +4,13 @@ export function createMemberList({ max = 7, maxIdLength = 80, onJoin, onLeave, o
   const members = new Set();
   let known = false;
   function update(ids, selfId) {
-    const next = new Set(
-      (Array.isArray(ids) ? ids : [])
-        .filter((id) => typeof id === 'string' && id.length <= maxIdLength && id !== selfId)
-        .slice(0, max)
-    );
+    // 重複を先に除いてから上限で切る。先に切ると、同じ ID の重複が枠を食って
+    // 後ろの参加者が一覧から落ちる。空文字の ID も参加者ではない
+    const next = new Set();
+    for (const id of Array.isArray(ids) ? ids : []) {
+      if (next.size >= max) break;
+      if (typeof id === 'string' && id.length > 0 && id.length <= maxIdLength && id !== selfId) next.add(id);
+    }
     const left = [...members].filter((id) => !next.has(id));
     const joined = known ? [...next].filter((id) => !members.has(id)) : [];
     members.clear();
@@ -16,7 +18,8 @@ export function createMemberList({ max = 7, maxIdLength = 80, onJoin, onLeave, o
     known = true;
     for (const id of left) onLeave?.(id);
     for (const id of joined) onJoin?.(id);
-    onChange?.(members);
+    // 受け取った側が書き換えても内部の一覧に影響しないよう、写しを渡す
+    onChange?.(new Set(members));
   }
   return {
     update,
