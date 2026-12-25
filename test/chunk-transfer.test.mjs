@@ -65,3 +65,26 @@ test('the default window never waits for an acknowledgement that will not come',
   assert.equal(await sendChunks({ connection: { bufferSize: 0 }, send, prefix: 'x', base: {}, bytes: data, job, active: () => true, chunkSize: 2, timeout: 1000 }), true);
   assert.equal(done, true);
 });
+
+test('a begin with a malformed size is refused and consumes nothing', () => {
+  const r = createChunkReceiver({ chunkSize: 4, maxTotal: 8 });
+  for (const size of [NaN, -1, 0, 1.5, Infinity, '8', undefined]) {
+    assert.equal(r.begin('k', size), 'invalid');
+    assert.equal(r.has('k'), false);
+  }
+  // 上限は消費されていないので、正しい開始はそのまま受けられる
+  assert.equal(r.begin('k', 8), 'ok');
+  r.clear(() => true);
+});
+
+test('invalid transfer options fail before anything is sent', async () => {
+  assert.throws(() => createChunkReceiver({ chunkSize: 0 }), RangeError);
+  assert.throws(() => createChunkReceiver({ maxTotal: NaN }), RangeError);
+  let sent = 0;
+  const send = () => (sent++, true);
+  const base = { connection: { bufferSize: 0 }, send, prefix: 'x', base: {}, job: { acked: 0 }, active: () => true };
+  await assert.rejects(sendChunks({ ...base, bytes: new Uint8Array(0) }), RangeError);
+  await assert.rejects(sendChunks({ ...base, bytes: new Uint8Array(4), chunkSize: 0 }), RangeError);
+  await assert.rejects(sendChunks({ ...base, bytes: new Uint8Array(4), windowChunks: 0 }), RangeError);
+  assert.equal(sent, 0);
+});
