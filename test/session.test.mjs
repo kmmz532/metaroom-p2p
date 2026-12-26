@@ -203,6 +203,31 @@ test('a peer that vanishes without closing is dropped once the connection has fa
   host.leave();
 });
 
+test('a connection that stays interrupted is dropped after the grace period, a recovered one is kept', async () => {
+  const transport = memoryTransport();
+  const host = createStarSession({ transport, protocol: 1, idPrefix: 'room-' });
+  await host.start(true);
+  await tick();
+  const guest = createStarSession({ transport, protocol: 1, idPrefix: 'room-', disconnectGrace: 100 });
+  await guest.start(false, host.roomCode);
+  await tick();
+  const change = (state) => {
+    const pc = [...guest.links.values()][0].peerConnection;
+    pc.connectionState = state;
+    pc.dispatchEvent(new Event('connectionstatechange'));
+  };
+  change('disconnected');
+  change('connected');
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(guest.anyOpen(), true);
+  const [link] = guest.links.values();
+  change('disconnected');
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(link.closed, true);
+  guest.leave();
+  host.leave();
+});
+
 test('a guest that could not reach the server can try again', async () => {
   const transport = memoryTransport();
   const statuses = [];

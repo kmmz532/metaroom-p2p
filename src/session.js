@@ -22,6 +22,7 @@ export function createStarSession({
   idPrefix = 'metaroom-',
   maxGuests = 7,
   connectTimeout = 12000,
+  disconnectGrace = 3000,
   hostIdRetries = 5,
   decode = (message) => message,
   encode,
@@ -95,14 +96,19 @@ export function createStarSession({
     const timer = setTimeout(() => {
       if (!c.open) c.close();
     }, connectTimeout);
+    let lostTimer = null;
     c.on('open', () => {
       if (links.get(c.peer) !== c) return c.close();
       clearTimeout(timer);
       // 相手が閉じる通知を送れずに消えたとき（異常終了・電源断・回線断）、connectionState は failed になるが
       // iceConnectionState は disconnected に留まることがあり、PeerJS は接続を閉じない
+      // failed になるまでは十数秒かかるため、disconnected が disconnectGrace ミリ秒続いた時点で閉じる。
+      // 参加者は閉じた後に自動でつなぎ直す
       const pc = c.peerConnection;
       pc?.addEventListener('connectionstatechange', () => {
+        clearTimeout(lostTimer);
         if (pc.connectionState === 'failed') c.close();
+        else if (pc.connectionState === 'disconnected') lostTimer = setTimeout(() => c.close(), disconnectGrace);
       });
       if (!host) {
         clearTimeout(reconnectTimer);
@@ -140,6 +146,7 @@ export function createStarSession({
     });
     c.on('close', () => {
       clearTimeout(timer);
+      clearTimeout(lostTimer);
       if (links.get(c.peer) !== c) return;
       links.delete(c.peer);
       emit('close', c);
