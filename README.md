@@ -28,7 +28,7 @@ const session = createStarSession({
 await session.start(true); // ルームを作成する。参加する場合は session.start(false, 招待コード)
 ```
 
-`events.status` には、`preparing`・`hosting`・`joining`・`connected`・`reconnecting`・`rejoin`・`need-code`・`error`・`load-failed`・`protocol`・`idle` のいずれかを渡す。画面に表示する文言は利用する側で用意する。
+`events.status` には、`preparing`・`hosting`・`joining`・`connected`・`reconnecting`・`rejoin`・`need-code`・`error`・`load-failed`・`protocol`・`full`・`idle` のいずれかを渡す。参加者の上限は `maxGuests`（Hostを除く人数、既定は7）で指定し、満員のルームに参加した側へは `full` を渡して退出させる。画面に表示する文言は利用する側で用意する。
 
 ## 使い方
 

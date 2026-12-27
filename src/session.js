@@ -15,7 +15,7 @@ export function peerJsTransport({ load, options }) {
 
 // ホスト 1 人に参加者がつながる星形のルーム。参加者どうしの通信はホストが中継する。
 // events: status(kind, detail)、open(conn)、message(conn, msg)、close(conn)、members(ids)、call(call, peer)、leave()
-// status の kind: preparing、hosting、joining、connected、reconnecting、rejoin、need-code、error、load-failed、protocol、idle
+// status の kind: preparing、hosting、joining、connected、reconnecting、rejoin、need-code、error、load-failed、protocol、full、idle
 export function createStarSession({
   transport,
   protocol,
@@ -85,13 +85,19 @@ export function createStarSession({
     linkSet.broadcast({ type: 'members', ids });
   }
 
+  // 理由を伝えてから接続を断る
+  function refuse(c, reason) {
+    c.on('open', () => {
+      linkSet.send(c, reason);
+      setTimeout(() => c.close(), 500);
+    });
+  }
+
   function attach(c) {
     // 同じ参加者がつなぎ直してきたときは、切れたことにまだ気づいていない古い接続と入れ替える
     if (host) links.get(c.peer)?.close();
-    if (links.size >= (host ? maxGuests : 1) || links.has(c.peer)) {
-      c.close();
-      return;
-    }
+    if (host && links.size >= maxGuests) return refuse(c, { type: 'room-full' });
+    if (!host && links.size) return c.close();
     links.set(c.peer, c);
     const timer = setTimeout(() => {
       if (!c.open) c.close();
@@ -136,6 +142,12 @@ export function createStarSession({
       if (m.type === 'protocol-error' && !host) {
         leave();
         status('protocol');
+        return;
+      }
+      // 満員のルームへは、自動でつなぎ直さない
+      if (m.type === 'room-full' && !host) {
+        leave();
+        status('full');
         return;
       }
       if (m.type === 'members' && !host) {
@@ -232,12 +244,8 @@ export function createStarSession({
       });
       p.on('connection', (c) => {
         if (peer !== p || !host) c.close();
-        else if (c.metadata?.protocol !== protocol) {
-          c.on('open', () => {
-            linkSet.send(c, { type: 'protocol-error', version: protocol });
-            setTimeout(() => c.close(), 500);
-          });
-        } else attach(c);
+        else if (c.metadata?.protocol !== protocol) refuse(c, { type: 'protocol-error', version: protocol });
+        else attach(c);
       });
       p.on('disconnected', () => {
         if (peer !== p) return;

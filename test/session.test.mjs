@@ -294,3 +294,28 @@ test('undecodable data is dropped instead of breaking the receiver', async () =>
   guest.leave();
   host.leave();
 });
+
+test('a guest beyond the limit is told the room is full and does not keep retrying', async () => {
+  const transport = memoryTransport();
+  const log = [];
+  const host = createStarSession({ transport, protocol: 1, idPrefix: 'room-', maxGuests: 1 });
+  await host.start(true);
+  await tick();
+  const first = createStarSession({ transport, protocol: 1, idPrefix: 'room-' });
+  await first.start(false, host.roomCode);
+  await tick();
+  const second = createStarSession({ transport, protocol: 1, idPrefix: 'room-', events: { status: (kind) => log.push(kind) } });
+  await second.start(false, host.roomCode);
+  await tick();
+  assert.equal(log.at(-1), 'full');
+  assert.equal(second.isActive, false);
+  assert.deepEqual(host.openIds(), [first.selfId]);
+  // 空きができれば参加できる
+  first.leave();
+  await tick();
+  await second.start(false, host.roomCode);
+  await tick();
+  assert.deepEqual(host.openIds(), [second.selfId]);
+  second.leave();
+  host.leave();
+});
