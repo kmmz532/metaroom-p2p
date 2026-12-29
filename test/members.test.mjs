@@ -36,3 +36,14 @@ test('onChange receives a copy the caller cannot mutate the list through', () =>
   received.delete('a');
   assert.deepEqual([...list], ['a']);
 });
+
+test('invalid member limits are rejected at construction', () => {
+  for (const max of [-1, NaN, Infinity, 1.5, '2']) {
+    assert.throws(() => createMemberList({ max }), RangeError);
+  }
+  for (const maxIdLength of [0, -1, NaN, Infinity, 1.5, '80']) {
+    assert.throws(() => createMemberList({ maxIdLength }), RangeError);
+  }
+  assert.equal(createMemberList({ max: 0 }).size, 0);
+  assert.equal(createMemberList({ maxIdLength: 1 }).size, 0);
+});
