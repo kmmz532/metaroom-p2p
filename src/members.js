@@ -1,6 +1,9 @@
 // ルームの参加者の一覧（自分を除く）。ホストから届いた一覧と比べ、入退室を知らせる。
 // 接続した直後に届く最初の一覧では、すでにいる参加者を「参加」として知らせない
 export function createMemberList({ max = 7, maxIdLength = 80, onJoin, onLeave, onChange } = {}) {
+  if (!Number.isSafeInteger(max) || max < 0) throw RangeError('max は 0 以上の整数にしてください');
+  if (!Number.isSafeInteger(maxIdLength) || maxIdLength <= 0)
+    throw RangeError('maxIdLength は正の整数にしてください');
   const members = new Set();
   let known = false;
   function update(ids, selfId) {
